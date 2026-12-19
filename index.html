@@ -869,6 +869,9 @@ body.authed #login{display:none}
           <label>Nome<input id="nuName" type="text" maxlength="60" placeholder="Ex.: Maria Souza" autocomplete="off"></label>
           <label>E-mail<input id="nuEmail" type="email" maxlength="120" placeholder="maria@empresa.com.br" autocapitalize="none" spellcheck="false" autocomplete="off"></label>
         </div>
+        <label>Perfil
+          <select id="nuRole"><option value="user">Liderado (vê só as próprias tarefas)</option><option value="admin">Administrador (vê e edita as tarefas de todos)</option></select>
+        </label>
         <label>Senha inicial (mínimo 8 caracteres)
           <span class="usr-pw"><input id="nuPass" type="text" autocomplete="new-password" placeholder="Digite ou gere uma senha"><button type="button" id="nuGen">Gerar senha</button></span>
         </label>
@@ -2765,6 +2768,14 @@ async function renderUsers() {
         catch (e) { say("usrMsg2", e.message, "err"); }
       }, "Nova senha de " + u.name);
       act.append(el("button", {type:"button", textContent:"Redefinir senha", onclick:() => { pw.row.hidden = !pw.row.hidden; if (!pw.row.hidden) pw.inp.focus(); }}));
+      const roleSel = el("select", {ariaLabel:"Perfil de " + u.name, title:"Perfil"},
+        el("option", {value:"user", textContent:"Liderado"}), el("option", {value:"admin", textContent:"Administrador"}));
+      roleSel.value = u.role;
+      roleSel.onchange = async () => {
+        try { await callAdmin({action:"setRole", id:u.id, role:roleSel.value}); say("usrMsg2", `${u.name} agora é ${roleSel.value === "admin" ? "administrador(a)" : "liderado(a)"}.`, "ok"); await renderUsers(); buildViewSelect(); }
+        catch (e) { say("usrMsg2", e.message, "err"); roleSel.value = u.role; }
+      };
+      act.append(roleSel);
       const tog = el("button", {type:"button", className:off ? "" : "danger", textContent:off ? "Reativar" : "Desativar", onclick:async () => {
         if (!off && !tog.dataset.sure) { tog.dataset.sure = "1"; tog.classList.add("sure"); tog.textContent = "Clique de novo para desativar"; setTimeout(() => { delete tog.dataset.sure; tog.classList.remove("sure"); tog.textContent = "Desativar"; }, 4000); return; }
         try { await callAdmin({action:"setActive", id:u.id, active:off}); say("usrMsg2", off ? `${u.name} foi reativado(a).` : `${u.name} não consegue mais entrar. As tarefas foram mantidas.`, "ok"); renderUsers(); }
@@ -2783,7 +2794,7 @@ function openUsers(which) {
     say("accMsg", ""); $("accDlg").showModal();
   } else if (isAdmin()) {
     for (const i of ["nuName", "nuEmail", "nuPass"]) $(i).value = "";
-    showNew(false); say("usrMsg", ""); say("usrMsg2", "");
+    $("nuRole").value = "user"; showNew(false); say("usrMsg", ""); say("usrMsg2", "");
     renderUsers().catch(() => say("usrMsg2", "Não foi possível carregar os usuários.", "err"));
     $("usrDlg").showModal();
   }
@@ -2818,7 +2829,7 @@ $("usrForm").onsubmit = async ev => {
   if (pw.length < 8) return say("usrMsg", "A senha precisa ter pelo menos 8 caracteres. Use “Gerar senha” se preferir.", "err");
   $("usrAdd").disabled = true;
   try {
-    await callAdmin({action:"create", name, email, password:pw});
+    await callAdmin({action:"create", name, email, password:pw, role:$("nuRole").value});
     const text = `E-mail: ${email}\nSenha: ${pw}`;
     const done = el("span", {className:"usr-done"}, el("span", {textContent:`${name} cadastrado(a). E-mail: ${email} · Senha: ${pw}`}),
       el("button", {type:"button", textContent:"Copiar acesso", onclick:async ev => { try { await navigator.clipboard.writeText(text); ev.target.textContent = "Copiado"; } catch { ev.target.textContent = "Copie manualmente"; } }}));

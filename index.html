@@ -764,7 +764,7 @@ body.authed #login{display:none}
         <div class="row"><input id="ckNew" placeholder="Novo item (Enter adiciona)" maxlength="120" style="flex:1 1 180px" autocomplete="off"><button type="button" id="ckAdd">Adicionar item</button></div>
       </div>
       <div class="row" style="justify-content:space-between;margin-top:4px">
-        <div class="row"><button type="button" id="del" style="color:var(--high)">Excluir</button><button type="button" id="dup">Duplicar</button></div>
+        <div class="row"><button type="button" id="del" style="color:var(--high)">Excluir</button><button type="button" id="dup">Duplicar</button><button type="button" id="arch">Arquivar</button></div>
         <div class="row">
           <button type="button" id="cancel">Cancelar</button>
           <button class="primary">Salvar</button>
@@ -821,12 +821,13 @@ body.authed #login{display:none}
     <div class="side-user"><div><b id="sideName"></b><span id="sideLogin"></span></div><button type="button" id="logoutBtn">Sair</button></div>
     <nav class="side-nav">
       <button type="button" class="side-item" data-open="aparencia"><span class="si-t">Aparência</span><span class="si-d">Título, cor de destaque, tema e densidade</span></button>
+      <button type="button" class="side-item" data-open="arquivo"><span class="si-t">Arquivo</span><span class="si-d">Ver e restaurar tarefas arquivadas</span></button>
       <button type="button" class="side-item" data-open="backup"><span class="si-t">Backup</span><span class="si-d">Exportar, importar e escolher a pasta</span></button>
       <button type="button" class="side-item" data-open="colunas"><span class="si-t">Colunas do quadro</span><span class="si-d">Renomear as colunas do Kanban</span></button>
       <button type="button" class="side-item" data-open="etiquetas"><span class="si-t">Etiquetas</span><span class="si-d">Criar, renomear, trocar cor e remover</span></button>
       <button type="button" class="side-item" data-open="conta"><span class="si-t">Minha conta</span><span class="si-d">Alterar a senha e sair</span></button>
-      <button type="button" class="side-item" data-open="preferencias"><span class="si-t">Preferências</span><span class="si-d">Aba inicial, prioridade padrão, dicas e arquivamento</span></button>
-      <button type="button" class="side-item" id="usersItem" data-open="usuarios" hidden><span class="si-t">Usuários</span><span class="si-d">Cadastrar liderados, redefinir senha e desativar acessos</span></button>
+      <button type="button" class="side-item" data-open="preferencias"><span class="si-t">Preferências</span><span class="si-d">Aba inicial, prioridade padrão, dicas e arquivamento automático</span></button>
+      <button type="button" class="side-item" id="usersItem" data-open="usuarios" hidden><span class="si-t">Usuários</span><span class="si-d">Cadastrar usuários, redefinir senha e desativar acessos</span></button>
     </nav>
   </aside>
   <dialog id="bkDlg" class="usr-dlg">
@@ -874,7 +875,7 @@ body.authed #login{display:none}
           <label>E-mail<input id="nuEmail" type="email" maxlength="120" placeholder="maria@empresa.com.br" autocapitalize="none" spellcheck="false" autocomplete="off"></label>
         </div>
         <label>Perfil
-          <select id="nuRole"><option value="user">Liderado (vê só as próprias tarefas)</option><option value="admin">Administrador (vê e edita as tarefas de todos)</option></select>
+          <select id="nuRole"><option value="user">Usuário (vê só as próprias tarefas)</option><option value="admin">Administrador (vê e edita as tarefas de todos)</option></select>
         </label>
         <label>Senha inicial (mínimo 8 caracteres)
           <span class="usr-pw"><input id="nuPass" type="text" autocomplete="new-password" placeholder="Digite ou gere uma senha"><button type="button" id="nuGen">Gerar senha</button></span>
@@ -1107,7 +1108,7 @@ const tagOptions = (first, canCreate) => [el("option", {value:"", textContent:fi
 const REPEAT = {dia:"Todo dia", util:"Dias úteis", semana:"Toda semana", "15dias":"A cada 15 dias", mes:"Todo mês"};
 const tagOf = t => cfg.tags.find(g => g.id === t.tag) || null;
 const archiveDays = () => Number(cfg.archiveDays) || 0;
-const isArchived = t => archiveDays() > 0 && colOf(t) === DONE && typeof t.doneAt === "number" && Date.now() - t.doneAt > archiveDays() * 864e5;
+const isArchived = t => t.arch === true || archiveDays() > 0 && colOf(t) === DONE && typeof t.doneAt === "number" && Date.now() - t.doneAt > archiveDays() * 864e5;
 const live = t => !isArchived(t);
 const todayISO = () => iso(new Date());
 const filtersActive = () => Boolean(filters.q.trim() || filters.pri || filters.tag || filters.when);
@@ -1574,7 +1575,7 @@ function openDialog(state) {
   dlg = state;
   const isTask = state.kind === "task";
   $("dlgTitle").textContent = isTask ? "Editar tarefa" : state.id ? "Editar coluna" : "Nova coluna";
-  for (const id of ["dlgDateTime", "dlgMeta", "dlgMeta2", "lCheck", "lNote", "dup"]) $(id).hidden = !isTask;
+  for (const id of ["dlgDateTime", "dlgMeta", "dlgMeta2", "lCheck", "lNote", "dup", "arch"]) $(id).hidden = !isTask;
   if (isTask) {
     const t = state.task;
     $("ec").replaceChildren(...cfg.columns.map(c => el("option", {value:c.id, textContent:c.name})));
@@ -1639,6 +1640,21 @@ $("undoBtn").onclick = () => {
   if (e) e.run();
   if (undoStack.length) showUndo(); else { clearTimeout(undoTimer); $("undo").hidden = true; }
 };
+function restoreArch(t) {
+  const {arch, ...rest} = t; save(rest);
+  const cur = tasks.find(x => x.id === t.id);
+  if (cur && isArchived(cur)) move(t.id, cfg.columns[0].id);
+}
+function archiveTask(t) {
+  const id = t.id;
+  save({...t, arch:true}); openSet.delete(id); persistOpen();
+  pushUndo("Tarefa arquivada.", "arch", () => { const cur = tasks.find(x => x.id === id); if (cur) restoreArch(cur); });
+  render();
+}
+$("arch").onclick = () => {
+  if (dlg?.kind !== "task") return;
+  const t = dlg.task; $("dlg").close(); archiveTask(t);
+};
 $("dup").onclick = () => {
   if (dlg?.kind !== "task") return;
   const t = dlg.task, col = colOf(t);
@@ -1660,16 +1676,16 @@ const open = t => { if (!suppress) openDialog({kind:"task", task:t}); };
 
 /* Arquivo: concluídas antigas saem do quadro e do calendário */
 function renderArch() {
-  const list = tasks.filter(isArchived).sort((a, b) => b.doneAt - a.doneAt);
-  $("archSub").textContent = list.length ? `${list.length} ${list.length === 1 ? "tarefa concluída" : "tarefas concluídas"} há mais de ${archiveDays()} dias.` : "Nenhuma tarefa arquivada.";
+  const list = tasks.filter(isArchived).sort((a, b) => (b.doneAt || b.created || 0) - (a.doneAt || a.created || 0));
+  $("archSub").textContent = list.length ? `${list.length} ${list.length === 1 ? "tarefa arquivada" : "tarefas arquivadas"}. Restaure para voltar ao quadro.` : "Nenhuma tarefa arquivada.";
   $("archList").hidden = !list.length;
   $("archList").replaceChildren(...list.map(t => el("div", {className:"day-item " + pri(t)},
     el("div", {className:"day-item-head"},
-      el("span", {className:"day-time", textContent:"Concluída em " + new Date(t.doneAt).toLocaleDateString("pt-BR")}),
+      el("span", {className:"day-time", textContent:(t.owner && me && t.owner !== me.id ? nameOf(t.owner) + " · " : "") + (typeof t.doneAt === "number" ? "Concluída em " + new Date(t.doneAt).toLocaleDateString("pt-BR") : "Arquivada")}),
       el("span", {className:"name", textContent:t.title})),
     el("div", {className:"row"},
-      el("button", {type:"button", textContent:"Restaurar", onclick:() => move(t.id, cfg.columns[0].id)}),
-      el("button", {type:"button", textContent:"Excluir", onclick:() => removeTask(t)})))));
+      el("button", {type:"button", textContent:"Restaurar", onclick:() => { restoreArch(t); renderArch(); }}),
+      ...(lockedTask(t) ? [] : [el("button", {type:"button", textContent:"Excluir", onclick:() => { removeTask(t); renderArch(); }})])))));
 }
 $("archBtn").onclick = () => { $("cfgDlg").close(); renderArch(); $("archDlg").showModal(); };
 $("archClose").onclick = () => $("archDlg").close();
@@ -1856,7 +1872,7 @@ function setSide(open) {
 $("cfgBtn").onclick = ev => { ev.stopPropagation(); setSide(!sideOpen); };
 $("cfgSideClose").onclick = () => { setSide(false); $("cfgBtn").focus(); };
 $("cfgBack").onclick = () => setSide(false);
-document.querySelectorAll(".side-item").forEach(b => { b.onclick = () => (b.dataset.open === "conta" || b.dataset.open === "usuarios") ? openUsers(b.dataset.open) : openCfg(b.dataset.open); });
+document.querySelectorAll(".side-item").forEach(b => { b.onclick = () => b.dataset.open === "arquivo" ? (setSide(false), renderArch(), $("archDlg").showModal()) : (b.dataset.open === "conta" || b.dataset.open === "usuarios") ? openUsers(b.dataset.open) : openCfg(b.dataset.open); });
 document.addEventListener("keydown", ev => { if (ev.key === "Escape" && sideOpen && !document.querySelector("dialog[open]")) { setSide(false); $("cfgBtn").focus(); } });
 $("cfgCloseBtn").onclick = () => $("cfgDlg").close();
 $("cfgCancel").onclick = () => $("cfgDlg").close();
@@ -1936,7 +1952,7 @@ function card(t, inPile = false) {
       return el("label", {className:c.d ? "done" : "", onclick:ev => ev.stopPropagation()}, cb, el("span", {textContent:c.t}));
     }))] : []),
     badges, mv,
-    ...(isOpen ? [el("div", {className:"card-foot"}, el("button", {type:"button", textContent:"Editar", onclick:ev => { ev.stopPropagation(); open(t); }}))] : [])];
+    ...(isOpen ? [el("div", {className:"card-foot"}, el("button", {type:"button", textContent:"Editar", onclick:ev => { ev.stopPropagation(); open(t); }}), el("button", {type:"button", textContent:"Arquivar", title:"Tirar do quadro e guardar no Arquivo", onclick:ev => { ev.stopPropagation(); archiveTask(t); }}))] : [])];
   const node = el("div", {className:`card ${pri(t)}${done ? " done" : ""}${isOpen ? " open" : ""}${mini ? " mini" : ""}${t.id === flashId ? " flash" : ""}`}, ...kids);
   node.onclick = ev => { if (ev.target.closest("button:not(.name),select,input")) return; open(t); };
   draggable(node, t.id);
@@ -2465,6 +2481,7 @@ async function importText(text) {
         repeat: REPEAT[raw.repeat] ? raw.repeat : "",
         check: Array.isArray(raw.check) ? raw.check.filter(c => c && typeof c.t === "string").slice(0, 50).map(c => ({t:c.t.slice(0, 120), d:Boolean(c.d)})) : [],
         spawned: Boolean(raw.spawned),
+        ...(raw.arch === true ? {arch:true} : {}),
         ...(typeof raw.pile === "string" && raw.pile ? {pile:raw.pile.slice(0, 40)} : {}),
         ...(typeof raw.pn === "string" && raw.pn && raw.pile ? {pn:raw.pn.slice(0, 40)} : {}),
         ...(typeof raw.doneAt === "number" ? {doneAt:raw.doneAt} : {}),
@@ -2692,7 +2709,7 @@ async function enter(user) {
   stopRealtime(); wipeState();
   me = {id:prof.id, email:prof.email, name:prof.name || prof.email, role:prof.role};
   try { const v = sessionStorage.getItem(VIEW); if (v && isAdmin()) viewAs = v; } catch {}
-  $("sideName").textContent = me.name; $("sideLogin").textContent = me.email + (isAdmin() ? " · gestor" : "");
+  $("sideName").textContent = me.name; $("sideLogin").textContent = me.email + (isAdmin() ? " · administrador" : "");
   $("usersItem").hidden = !isAdmin();
   document.querySelectorAll('.side-item[data-open="aparencia"],.side-item[data-open="colunas"],.side-item[data-open="etiquetas"]').forEach(b => { b.hidden = !isAdmin(); });
   loadNotes(); setNotif(false); fail("");
@@ -2782,7 +2799,7 @@ async function renderUsers() {
     const self = u.id === me.id, off = u.active === false;
     const row = el("div", {className:"usr-row" + (off ? " usr-off" : "")},
       el("span", {className:"usr-av", textContent:initial(u.name), ariaHidden:"true"}),
-      el("div", {className:"who"}, el("b", {textContent:u.name + (self ? " (você)" : "")}), el("span", {textContent:u.email + " · " + (u.role === "admin" ? "Gestor" : "Liderado")})),
+      el("div", {className:"who"}, el("b", {textContent:u.name + (self ? " (você)" : "")}), el("span", {textContent:u.email + " · " + (u.role === "admin" ? "Administrador" : "Usuário")})),
       ...(off ? [el("span", {className:"badge-role", textContent:"Desativado"})] : []));
     const act = el("div", {className:"usr-act"});
     const ren = inlineRow("Novo nome", false, async (inp, r) => {
@@ -2804,10 +2821,10 @@ async function renderUsers() {
       }, "Nova senha de " + u.name);
       act.append(el("button", {type:"button", textContent:"Redefinir senha", onclick:() => { pw.row.hidden = !pw.row.hidden; if (!pw.row.hidden) pw.inp.focus(); }}));
       const roleSel = el("select", {ariaLabel:"Perfil de " + u.name, title:"Perfil"},
-        el("option", {value:"user", textContent:"Liderado"}), el("option", {value:"admin", textContent:"Administrador"}));
+        el("option", {value:"user", textContent:"Usuário"}), el("option", {value:"admin", textContent:"Administrador"}));
       roleSel.value = u.role;
       roleSel.onchange = async () => {
-        try { await callAdmin({action:"setRole", id:u.id, role:roleSel.value}); say("usrMsg2", `${u.name} agora é ${roleSel.value === "admin" ? "administrador(a)" : "liderado(a)"}.`, "ok"); await renderUsers(); buildViewSelect(); }
+        try { await callAdmin({action:"setRole", id:u.id, role:roleSel.value}); say("usrMsg2", `${u.name} agora é ${roleSel.value === "admin" ? "administrador(a)" : "usuário(a)"}.`, "ok"); await renderUsers(); buildViewSelect(); }
         catch (e) { say("usrMsg2", e.message, "err"); roleSel.value = u.role; }
       };
       act.append(roleSel);
@@ -2824,7 +2841,7 @@ async function renderUsers() {
 }
 function openUsers(which) {
   if (which === "conta") {
-    $("apName").textContent = me.name; $("apLogin").textContent = me.email; $("apRole").textContent = isAdmin() ? "Gestor" : "Liderado";
+    $("apName").textContent = me.name; $("apLogin").textContent = me.email; $("apRole").textContent = isAdmin() ? "Administrador" : "Usuário";
     for (const i of ["accOld", "accNew", "accNew2"]) $(i).value = "";
     say("accMsg", ""); $("accDlg").showModal();
   } else if (isAdmin()) {

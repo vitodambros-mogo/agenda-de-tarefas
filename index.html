@@ -335,6 +335,10 @@ main,.inner{padding-left:max(clamp(16px,2.2vw,44px),env(safe-area-inset-left,0px
 .pile{border:1.5px dashed var(--accent);border-radius:12px;padding:8px;background:color-mix(in srgb,var(--accent) 8%,transparent);display:flex;flex-direction:column;gap:8px}
 .pile-head{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--ink-green)}
 .pile-sp{flex:1}
+.pile-head{cursor:grab;touch-action:pan-y}
+.pile-head .grip{cursor:grab;opacity:.7}
+.pile-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pn-edit{flex:1 1 120px;min-width:0;min-height:26px;font-size:12px;padding:2px 8px}
 .pile-head button{min-height:26px;font-size:11px;padding:1px 9px}
 .pile-cards{display:flex;flex-direction:column;gap:4px}
 .card.mini{padding:7px 10px;gap:0;border-radius:8px;box-shadow:none}
@@ -1374,7 +1378,7 @@ function move(id, col, beforeId, pileId) {
   let i = list.findIndex(t => t.id === beforeId);
   if (i < 0) i = list.length;
   const moved = {...task, status:col, done:col === DONE};
-  if (pileId) moved.pile = pileId; else delete moved.pile;
+  if (pileId) { moved.pile = pileId; const pn = tasks.find(x => x.pile === pileId && x.pn)?.pn; if (pn) moved.pn = pn; else delete moved.pn; } else { delete moved.pile; delete moved.pn; }
   let spawned = null;
   if (col === DONE) { if (was !== DONE || typeof moved.doneAt !== "number") moved.doneAt = Date.now(); } else delete moved.doneAt;
   if (col === DONE && was !== DONE && moved.repeat && !moved.spawned) { moved.spawned = true; spawned = spawnNext(task); }
@@ -1395,11 +1399,18 @@ function persistOpen() { try { localStorage.setItem("mt-open", JSON.stringify([.
 function toggleOpen(id) { openSet.has(id) ? openSet.delete(id) : openSet.add(id); persistOpen(); render(); }
 function toggleMany(ids) { const all = ids.every(i => openSet.has(i)); ids.forEach(i => all ? openSet.delete(i) : openSet.add(i)); persistOpen(); render(); }
 /* empilhar: solta um card no meio de outro */
+const unpile = t => { const {pn, ...rest} = t; save({...rest, pile:""}); };
+function moveGroup(pid, col, beforeId) {
+  const ids = Object.values(tasks.filter(t => t.pile === pid).sort((a, b) => ord(a) - ord(b))).map(t => t.id);
+  const name = tasks.find(t => t.pile === pid && t.pn)?.pn;
+  ids.forEach(i => move(i, col, beforeId, pid));
+  if (name) ids.forEach(i => { const t = tasks.find(x => x.id === i); if (t && t.pn !== name) save({...t, pn:name}); });
+}
 function pileOn(id, targetId) {
   const tg = tasks.find(x => x.id === targetId), me = tasks.find(x => x.id === id);
   if (!tg || !me) return;
   const col = colOf(tg), pid = tg.pile || newId();
-  if (!tg.pile) save({...tg, pile:pid});
+  if (!tg.pile) save({...tg, pile:pid, pn:""});
   const list = inCol(col).filter(t => t.id !== id);
   let li = -1; list.forEach((t, i) => { if (t.pile === pid) li = i; });
   move(id, col, list[li + 1]?.id, pid);
@@ -1442,6 +1453,7 @@ const target = ev => document.elementFromPoint(ev.clientX, ev.clientY)?.closest(
 const clearOver = () => document.querySelectorAll(".over,.drop-before,.drop-end,.drop-pile").forEach(n => n.classList.remove("over", "drop-before", "drop-end", "drop-pile"));
 const dropPoint = (ev, to, id) => [...to.querySelectorAll(".cards > .card, .cards > .pile")].find(c => !(c.classList.contains("card") && c.dataset.id === id) && ev.clientY < c.getBoundingClientRect().top + c.offsetHeight / 2);
 function pileTarget(ev, to, id) {
+  if (drag?.group) return null;
   const c = document.elementFromPoint(ev.clientX, ev.clientY)?.closest(".card");
   if (!c || !to.contains(c) || c.dataset.id === id) return null;
   const r = c.getBoundingClientRect(), z = c.classList.contains("mini") ? .25 : .3, f = (ev.clientY - r.top) / r.height;
@@ -1475,7 +1487,7 @@ addEventListener("pointermove", ev => {
     document.body.append(drag.ghost);
     document.body.classList.add("dragging");
     drag.timer = setInterval(dragTick, 20);
-    if (view === "board" && drag.node.classList.contains("card")) {
+    if (view === "board" && drag.node.matches(".card,.pile")) {
       drag.ph = el("div", {className:"ph"}); drag.ph.style.height = r.height + "px";
       flipAround(() => { drag.node.after(drag.ph); drag.node.style.display = "none"; });
     } else drag.node.classList.add("drag-src");
@@ -1526,7 +1538,8 @@ function endDrag(ev) {
   dropCleanup(d);
   if (view === "board") {
     if (pt) pileOn(id, pt.dataset.id);
-    else if (bid === id) { const me = tasks.find(x => x.id === id); if (me?.pile) save({...me, pile:""}); }
+    else if (d.group) moveGroup(d.group, colEl.dataset.col, bid);
+    else if (bid === id) { const me = tasks.find(x => x.id === id); if (me?.pile) unpile(me); }
     else move(id, colEl.dataset.col, bid);
   } else setDate(id, to.dataset.date, from);
   render();
@@ -1988,14 +2001,35 @@ function units(list) {
   return out;
 }
 function pileEl(g) {
-  const allOpen = g.every(t => openSet.has(t.id));
-  const node = el("div", {className:"pile"},
-    el("div", {className:"pile-head"},
-      el("span", {textContent:`▤ Pilha de ${g.length} tarefas`}), el("span", {className:"pile-sp"}),
-      el("button", {type:"button", textContent:allOpen ? "Fechar todas" : "Abrir todas", onclick:() => toggleMany(g.map(t => t.id))}),
-      el("button", {type:"button", textContent:"Desfazer", title:"Separar as tarefas da pilha", onclick:() => g.forEach(t => save({...t, pile:""}))})),
-    el("div", {className:"pile-cards"}, ...g.map(t => card(t, true))));
+  const allOpen = g.every(t => openSet.has(t.id)), pid = g[0].pile, name = g.find(t => t.pn)?.pn;
+  const label = el("span", {className:"pile-name", textContent:name ? `▤ ${name} (${g.length})` : `▤ Pilha de ${g.length} tarefas`, title:"Clique duas vezes para renomear"});
+  const rename = () => {
+    const inp = el("input", {className:"pn-edit", type:"text", value:name || "", maxLength:40, placeholder:"Nome da pilha", ariaLabel:"Nome da pilha"});
+    let done = false;
+    const commit = ok => {
+      if (done) return; done = true;
+      if (!ok) return render();
+      const v = inp.value.trim().slice(0, 40);
+      g.forEach(t => { if (v) save({...t, pn:v}); else { const {pn, ...rest} = t; save(rest); } });
+      render();
+    };
+    inp.onkeydown = ev => { if (ev.key === "Enter") { ev.preventDefault(); commit(true); } else if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); commit(false); } };
+    inp.onblur = () => commit(true);
+    label.replaceWith(inp); inp.focus(); inp.select();
+  };
+  label.ondblclick = rename;
+  const head = el("div", {className:"pile-head"},
+    el("span", {className:"grip", textContent:"⠿", title:"Arraste para mover a pilha inteira"}), label, el("span", {className:"pile-sp"}),
+    el("button", {type:"button", textContent:"✎", title:"Renomear a pilha", ariaLabel:"Renomear a pilha", onclick:rename}),
+    el("button", {type:"button", textContent:allOpen ? "Fechar todas" : "Abrir todas", onclick:() => toggleMany(g.map(t => t.id))}),
+    el("button", {type:"button", textContent:"Desfazer", title:"Separar as tarefas da pilha", onclick:() => g.forEach(unpile)}));
+  const node = el("div", {className:"pile"}, head, el("div", {className:"pile-cards"}, ...g.map(t => card(t, true))));
   node.dataset.id = g[0].id;
+  head.addEventListener("pointerdown", ev => {
+    if (ev.button || ev.target.closest("button,input")) return;
+    if (ev.pointerType !== "mouse" && !ev.target.closest(".grip")) return;
+    drag = {id:g[0].id, group:pid, node, from:"", x:ev.clientX, y:ev.clientY, ghost:null};
+  });
   return node;
 }
 function renderBoard() {
@@ -2432,6 +2466,7 @@ async function importText(text) {
         check: Array.isArray(raw.check) ? raw.check.filter(c => c && typeof c.t === "string").slice(0, 50).map(c => ({t:c.t.slice(0, 120), d:Boolean(c.d)})) : [],
         spawned: Boolean(raw.spawned),
         ...(typeof raw.pile === "string" && raw.pile ? {pile:raw.pile.slice(0, 40)} : {}),
+        ...(typeof raw.pn === "string" && raw.pn && raw.pile ? {pn:raw.pn.slice(0, 40)} : {}),
         ...(typeof raw.doneAt === "number" ? {doneAt:raw.doneAt} : {}),
         time,
         end: typeof raw.end === "string" ? raw.end : "",
@@ -2613,7 +2648,7 @@ function onTaskEvent(p) {
     allRows = allRows.filter(t => t.id !== next.id).concat(next);
   }
   applyView();
-  if (!drag) render();
+  if (!drag && !document.activeElement?.classList?.contains("pn-edit")) render();
 }
 function startRealtime() {
   stopRealtime();

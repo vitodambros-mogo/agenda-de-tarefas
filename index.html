@@ -1232,7 +1232,7 @@ function write(id, data) {
   queue[id] = (queue[id] || Promise.resolve())
     .then(() => data ? store.save(id, data) : store.remove(id))
     .then(() => fail(""))
-    .catch(e => { fail(/atribu|gestor|permiss/i.test(e?.message || "") ? e.message : "Não foi possível salvar. Confira sua conexão e tente de novo."); scheduleResync(); })
+    .catch(e => { fail(/atribu|gestor|permiss/i.test(e?.message || "") ? e.message : "Não foi possível salvar. Confira sua conexão e tente de novo." + (e?.message ? " (Detalhe: " + String(e.message).slice(0, 160) + ")" : "")); scheduleResync(3000); })
     .finally(() => { pending--; });
 }
 for (const [a, b] of [["tm","tmEnd"], ["etm","eetm"], ["datm","datme"], ["d","du"], ["ed","edu"], ["dau","dau"]])
@@ -1324,6 +1324,7 @@ window.addEventListener("focus", renderNotif);
 
 /* fluxo automático: A fazer → Em andamento no início, → Concluído no término */
 let autoMoving = false;
+const autoTried = new Map();   /* id|assinatura|destino -> hora da tentativa: evita repetir quando o salvamento falha */
 const atTime = (date, hm) => { const [y, m, d] = date.split("-").map(Number), [h, mi] = (hm || "00:00").split(":").map(Number); return new Date(y, m - 1, d, h, mi).getTime(); };
 const schedSig = t => [t.due || "", t.time || "", t.until || "", t.end || ""].join("|");
 function flowTimes(t) {
@@ -1341,14 +1342,16 @@ function autoFlow() {
     const col = colOf(t); if (col === DONE) continue;
     const f = flowTimes(t); if (!f) continue;
     const sig = schedSig(t);
-    if (f.endAt !== null && now >= f.endAt && t.autoE !== sig) changes.push({t, col, target:DONE, at:f.endAt, flag:{autoS:sig, autoE:sig}});
-    else if (prog && col === first && now >= f.startAt && t.autoS !== sig) changes.push({t, col, target:prog.id, at:f.startAt, flag:{autoS:sig}});
+    const recent = tg => now - (autoTried.get(t.id + "|" + sig + "|" + tg) || 0) < 600000;
+    if (f.endAt !== null && now >= f.endAt && t.autoE !== sig) { if (!recent(DONE)) changes.push({t, col, target:DONE, at:f.endAt, flag:{autoS:sig, autoE:sig}, key:t.id + "|" + sig + "|" + DONE}); }
+    else if (prog && col === first && now >= f.startAt && t.autoS !== sig) { if (!recent(prog.id)) changes.push({t, col, target:prog.id, at:f.startAt, flag:{autoS:sig}, key:t.id + "|" + sig + "|" + prog.id}); }
   }
   if (!changes.length) return;
   const undo = [];
   autoMoving = true;
   try {
     for (const c of changes) {
+      autoTried.set(c.key, now);
       save({...tasks.find(x => x.id === c.t.id), ...c.flag});
       const r = move(c.t.id, c.target);
       undo.push({id:c.t.id, col:c.col, spawned:r?.spawned});
